@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>喵喵的结合 存档修改器 · 战棋爽玩工坊</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Sticky Bar -->
+    <header class="topbar">
+      <div class="brand-area">
+        <div class="brand-badge">🐾</div>
+        <div>
+          <div class="brand-title">喵喵的结合 存档修改器</div>
+          <div class="brand-sub" id="catalogStatus">正在加载中文图鉴...</div>
+        </div>
+      </div>
+
+      <div class="active-save-pill" id="activeSavePill">
+        <span class="muted">尚未加载存档</span>
+      </div>
+
+      <div class="topbar-actions">
+        <span class="dirty-pill hidden" id="dirtyBadge">有未保存修改</span>
+        <button class="btn btn-ghost" id="btnUndo" disabled title="还原到刚打开时的存档状态">撤销全部改动</button>
+        <button class="btn btn-ghost" id="btnBackups" disabled>备份与还原</button>
+        <button class="btn btn-ghost" id="btnDownloadSav" disabled title="导出修改后的 .sav 文件">导出 .sav</button>
+        <button class="btn btn-primary" id="btnSaveConfirm" disabled>保存到存档</button>
+      </div>
+    </header>
+
+    <div class="workspace-grid">
+      <!-- Left Sidebar: Save Switcher & Dropzone -->
+      <aside class="sidebar">
+        <div class="sidebar-header">
+          <span class="section-label">存档列表</span>
+          <button class="btn btn-xs btn-ghost" id="btnRefreshSaves" title="重新扫描 Steam 与本地存档">刷新</button>
+        </div>
+
+        <div class="dropzone" id="saveDropzone" tabindex="0">
+          <div class="dropzone-title">拖入存档文件</div>
+          <div class="dropzone-sub">支持 .sav 或 .savbackup，也可点击选择</div>
+          <input type="file" id="saveFileInput" accept=".sav,.savbackup" hidden />
+        </div>
+
+        <div class="save-list" id="saveList">
+          <div class="empty-hint">正在扫描存档...</div>
+        </div>
+
+        <div class="sidebar-footer" id="sidebarFooter">
+          <div class="tip-box">
+            <strong>战棋玩家提示：</strong>修改本地存档前请先关闭游戏；每次保存都会自动在同目录 <code>editor_backups/</code> 创建备份。
+          </div>
+        </div>
+      </aside>
+
+      <!-- Main Area -->
+      <main class="main-panel">
+        <nav class="main-tabs" id="mainTabs">
+          <button class="tab-btn active" data-tab="quick">⚡ 爽打战棋中心</button>
+          <button class="tab-btn" data-tab="cats">🐱 猫咪与BD工坊 <span class="tab-count" id="tabCatCount">0</span></button>
+          <button class="tab-btn" data-tab="inventory">🎒 仓库与背包 <span class="tab-count" id="tabInvCount">0</span></button>
+          <button class="tab-btn" data-tab="furniture">🏠 家具与房屋 <span class="tab-count" id="tabFurnCount">0</span></button>
+          <button class="tab-btn" data-tab="world">🌍 资源与进度</button>
+        </nav>
+
+        <div class="tab-viewport" id="tabViewport">
+          <div class="welcome-card">
+            <h2>欢迎使用喵喵的结合存档修改器</h2>
+            <p>正在自动搜索并加载你的存档...</p>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Universal Searchable Catalog Picker Dialog -->
+  <dialog id="pickerDialog" class="modal modal-lg">
+    <div class="modal-head">
+      <div>
+        <h3 id="pickerTitle">选择图鉴条目</h3>
+        <div class="muted small" id="pickerSubtitle">支持中文名、英文原名、内部 ID 模糊搜索</div>
+      </div>
+      <button class="btn btn-xs btn-ghost" id="pickerClose">✕ 关闭</button>
+    </div>
+    <div class="picker-toolbar">
+      <input type="search" id="pickerSearch" class="input" placeholder="输入关键词搜索（如：闪电 / 暴击 / 护甲 / 吸血）..." />
+      <div class="picker-filters" id="pickerFilters"></div>
+    </div>
+    <div class="picker-list" id="pickerList"></div>
+  </dialog>
+
+  <!-- Save Diff Confirmation Dialog -->
+  <dialog id="saveDiffDialog" class="modal modal-md">
+    <div class="modal-head">
+      <h3>确认写入存档</h3>
+      <button class="btn btn-xs btn-ghost" data-close="saveDiffDialog">✕</button>
+    </div>
+    <div class="modal-body" id="saveDiffBody"></div>
+    <div class="modal-foot">
+      <button class="btn btn-ghost" data-close="saveDiffDialog">取消</button>
+      <button class="btn btn-primary" id="btnConfirmWrite">确认备份并写入</button>
+    </div>
+  </dialog>
+
+  <!-- Backup Manager Dialog -->
+  <dialog id="backupDialog" class="modal modal-md">
+    <div class="modal-head">
+      <h3>存档备份与一键还原</h3>
+      <button class="btn btn-xs btn-ghost" data-close="backupDialog">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="row-between mb-2">
+        <span class="muted small" id="backupDirText"></span>
+        <button class="btn btn-xs btn-ghost" id="btnOpenBackupFolder">打开所在目录</button>
+      </div>
+      <div id="backupList" class="backup-list"></div>
+    </div>
+  </dialog>
+
+  <!-- Create Cat Dialog -->
+  <dialog id="createCatDialog" class="modal modal-sm">
+    <div class="modal-head">
+      <h3>新建战棋主力猫咪</h3>
+      <button class="btn btn-xs btn-ghost" data-close="createCatDialog">✕</button>
+    </div>
+    <form id="createCatForm" class="modal-body form-stack">
+      <label class="field">
+        <span>猫咪名字</span>
+        <input type="text" id="newCatName" class="input" value="战棋喵" required />
+      </label>
+      <label class="field">
+        <span>选择职业与流派模板</span>
+        <select id="newCatArchetype" class="input"></select>
+      </label>
+      <div class="grid-2">
+        <label class="field">
+          <span>性别</span>
+          <select id="newCatSex" class="input">
+            <option value="0">公猫</option>
+            <option value="1">母猫</option>
+            <option value="2">双性/未知</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>放置房间</span>
+          <select id="newCatRoom" class="input"></select>
+        </label>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-ghost" data-close="createCatDialog">取消</button>
+        <button type="submit" class="btn btn-primary">创建并放入小屋</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div class="toast-stack" id="toastStack"></div>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>
