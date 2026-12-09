@@ -48,6 +48,8 @@ let mirrorMutations = true;
 let syncInnateSkills = true;
 let randPoolMode = "class";
 let randAllowUpgraded = false;
+let savedRosterScrollTop = 0;
+let lastRenderedSavePath = null;
 
 function getClassLabel(clsId) {
   const c = store.idx.classes.get(clsId);
@@ -86,6 +88,17 @@ export function renderCatEditor(container, { toast, openCreateModal }) {
   if (!st) {
     container.innerHTML = `<div class="card">请先打开一个存档。</div>`;
     return;
+  }
+
+  if (st.path !== lastRenderedSavePath) {
+    savedRosterScrollTop = 0;
+    lastRenderedSavePath = st.path;
+  }
+  const prevRoster = container.querySelector("#rosterList");
+  let prevContainerScroll = 0;
+  if (prevRoster) {
+    savedRosterScrollTop = prevRoster.scrollTop;
+    prevContainerScroll = container.scrollTop;
   }
 
   const filtered = getFilteredCats();
@@ -143,6 +156,15 @@ export function renderCatEditor(container, { toast, openCreateModal }) {
 
   // Populate roster list
   const rosterList = container.querySelector("#rosterList");
+  const detailArea = container.querySelector("#catDetailArea");
+  rosterList.addEventListener(
+    "scroll",
+    () => {
+      savedRosterScrollTop = rosterList.scrollTop;
+    },
+    { passive: true }
+  );
+
   if (!filtered.length) {
     rosterList.innerHTML = `<div class="muted small" style="padding:10px">没有符合条件的猫咪。</div>`;
   } else {
@@ -176,16 +198,22 @@ export function renderCatEditor(container, { toast, openCreateModal }) {
         </div>
       `;
       btn.addEventListener("click", () => {
+        if (store.selectedCatKey === c.key) return;
         store.selectedCatKey = c.key;
-        renderCatEditor(container, { toast, openCreateModal });
+        rosterList.querySelectorAll(".cat-row.active").forEach((el) => el.classList.remove("active"));
+        btn.classList.add("active");
+        const freshCat = store.state?.cats?.find((x) => x.key === c.key) || c;
+        renderCatDetail(detailArea, freshCat, toast);
       });
       rosterList.appendChild(btn);
     }
   }
+  rosterList.scrollTop = savedRosterScrollTop;
 
   // Bind roster filters & creation
   container.querySelector("#catSearchInput").addEventListener("input", (e) => {
     store.catSearch = e.target.value;
+    savedRosterScrollTop = 0;
     renderCatEditor(container, { toast, openCreateModal });
     const inp = container.querySelector("#catSearchInput");
     inp.focus();
@@ -195,12 +223,14 @@ export function renderCatEditor(container, { toast, openCreateModal }) {
   container.querySelectorAll("[data-cfilter]").forEach((b) => {
     b.addEventListener("click", () => {
       store.catFilter = b.dataset.cfilter;
+      savedRosterScrollTop = 0;
       renderCatEditor(container, { toast, openCreateModal });
     });
   });
 
   container.querySelector("#catClassFilterSel").addEventListener("change", (e) => {
     store.catClassFilter = e.target.value;
+    savedRosterScrollTop = 0;
     renderCatEditor(container, { toast, openCreateModal });
   });
 
@@ -223,13 +253,20 @@ export function renderCatEditor(container, { toast, openCreateModal }) {
     }
   });
 
-  const detailArea = container.querySelector("#catDetailArea");
   if (!cat) {
     detailArea.innerHTML = `<div class="card">当前存档暂无猫咪，点击左侧「+ 新建」即可创建。</div>`;
+    if (prevRoster) {
+      rosterList.scrollTop = savedRosterScrollTop;
+      container.scrollTop = prevContainerScroll;
+    }
     return;
   }
 
   renderCatDetail(detailArea, cat, toast);
+  if (prevRoster) {
+    rosterList.scrollTop = savedRosterScrollTop;
+    container.scrollTop = prevContainerScroll;
+  }
 }
 
 function renderCatDetail(area, cat, toast) {
