@@ -47,11 +47,14 @@ from core.files_codec import (  # noqa: E402
 from core.gpak_catalog import ensure_catalog  # noqa: E402
 from core.lz4_block import lz4_compress_block, lz4_decompress_block  # noqa: E402
 from core.save_manager import (  # noqa: E402
+    SaveConflictError,
+    _write_via_sqlite_online_backup,
     apply_and_save,
     apply_cat_archetype,
     apply_quick_preset,
     clone_cat_in_state,
     create_new_cat_in_state,
+    get_save_live_status,
     list_backups,
     load_save,
     randomize_cat_skills,
@@ -163,6 +166,11 @@ class TestSaveMutationsAndPresets(unittest.TestCase):
         ab_map = {a["id"]: a for a in self.catalog["abilities"]}
         self.assertEqual(ab_map["Brace"]["name_zh"], "招架")
         self.assertEqual(ab_map["Block"]["name_zh"], "格挡")
+        cat_names = self.catalog.get("cat_names", {})
+        self.assertGreaterEqual(len(cat_names["zh"]["male"]), 2000)
+        self.assertGreaterEqual(len(cat_names["zh"]["female"]), 1500)
+        self.assertGreaterEqual(len(cat_names["zh"]["neutral"]), 2000)
+        self.assertGreaterEqual(len(cat_names["en"]["neutral"]), 5000)
 
     def test_quick_presets_and_atomic_save_and_restore(self) -> None:
         state = load_save(self.test_sav)
@@ -308,6 +316,38 @@ class TestSaveMutationsAndPresets(unittest.TestCase):
                 # Single slot reroll must avoid duplicates
                 r3 = randomize_cat_skills(r1, mode="class", allow_upgraded=False, scope="slot_active", slot_index=3, catalog=self.catalog, rng=rng)
                 self.assertEqual(len(set(r3["abilities"][2:6])), 4)
+
+    def test_live_status_conflict_guard_and_sqlite_backup_fallback(self) -> None:
+        st = get_save_live_status(self.test_sav)
+        self.assertTrue(st["exists"])
+        self.assertGreater(st["mtime_ns"], 0)
+        self.assertFalse(st["has_wal"])
+        self.assertFalse(st["has_journal"])
+        self.assertIsInstance(st["game_running"], bool)
+        self.assertFalse(st["file_locked"])
+
+        state = load_save(self.test_sav)
+        self.assertEqual(state["file_mtime_ns"], st["mtime_ns"])
+
+        # Conflict guard blocks stale writes unless force_overwrite=True
+        stale_ns = int(state["file_mtime_ns"]) - 1_000_000_000
+        with self.assertRaises(SaveConflictError):
+            apply_and_save(self.test_sav, state, expected_mtime_ns=stale_ns, force_overwrite=False)
+
+        res = apply_and_save(self.test_sav, state, expected_mtime_ns=stale_ns, force_overwrite=True)
+        self.assertEqual(res["write_mode"], "atomic_replace")
+        self.assertGreater(res["file_mtime_ns"], 0)
+
+        # Verify SQLite online backup fallback path directly
+        src_sav = self.tmpdir / "src_mod.sav"
+        shutil.copy2(self.test_sav, src_sav)
+        state2 = load_save(src_sav)
+        state2["properties"]["house_gold"] = {"type": "int", "value": 4321}
+        apply_and_save(src_sav, state2, create_bak=False)
+
+        _write_via_sqlite_online_backup(src_sav, self.test_sav)
+        reloaded = load_save(self.test_sav)
+        self.assertEqual(reloaded["properties"]["house_gold"]["value"], 4321)
 
 
 if __name__ == "__main__":

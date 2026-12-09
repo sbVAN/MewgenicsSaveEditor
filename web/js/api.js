@@ -7,7 +7,11 @@ async function requestJson(url, options = {}) {
   });
   const data = await res.json();
   if (!res.ok || !data.ok) {
-    throw new Error(data.error || `请求失败 (${res.status})`);
+    const err = new Error(data.error || `请求失败 (${res.status})`);
+    err.status = res.status;
+    err.code = data.code || null;
+    err.payload = data;
+    throw err;
   }
   return data;
 }
@@ -20,6 +24,7 @@ export const api = {
       body: JSON.stringify({ gpak_path: gpakPath }),
     }),
   listSaves: () => requestJson("/api/saves"),
+  getSaveStatus: (path) => requestJson(`/api/save/status?path=${encodeURIComponent(path)}`),
   openSavePath: (path) =>
     requestJson("/api/save/open", {
       method: "POST",
@@ -30,10 +35,16 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ filename, data_b64: dataB64 }),
     }),
-  writeSave: (path, state) =>
+  writeSave: (path, state, { expectedMtimeNs = null, forceOverwrite = false } = {}) =>
     requestJson("/api/save/write", {
       method: "POST",
-      body: JSON.stringify({ path, state, create_backup: true }),
+      body: JSON.stringify({
+        path,
+        state,
+        create_backup: true,
+        expected_mtime_ns: expectedMtimeNs,
+        force_overwrite: forceOverwrite,
+      }),
     }),
   async downloadSave(path, state) {
     const res = await fetch("/api/save/download", {

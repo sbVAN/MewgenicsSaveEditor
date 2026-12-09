@@ -110,12 +110,16 @@ export const store = {
   saves: [],
   originalState: null,
   state: null,
+  loadedMtimeNs: null,
+  liveStatus: null,
+  externalChanged: false,
   dirty: false,
   activeTab: "quick",
   selectedCatKey: null,
   catSubTab: "stats",
   catFilter: "all",
   catClassFilter: "all",
+  catSort: "newest",
   catSearch: "",
   invTab: "storage",
   furnRoom: "all",
@@ -157,13 +161,16 @@ export function setCatalog(catalog, archetypes = []) {
 export function loadNewState(newState) {
   store.originalState = structuredClone(newState);
   store.state = structuredClone(newState);
+  store.loadedMtimeNs = newState.file_mtime_ns ?? null;
+  store.externalChanged = false;
   store.dirty = false;
   if (
     store.selectedCatKey == null ||
     !newState.cats.some((c) => c.key === store.selectedCatKey)
   ) {
-    const firstInHouse = newState.cats.find((c) => c.in_house && !c.dead && !c.retired);
-    store.selectedCatKey = firstInHouse ? firstInHouse.key : newState.cats[0]?.key ?? null;
+    const newestFirst = [...newState.cats].sort((a, b) => b.key - a.key);
+    const firstInHouse = newestFirst.find((c) => c.in_house && !c.dead && !c.retired);
+    store.selectedCatKey = firstInHouse ? firstInHouse.key : newestFirst[0]?.key ?? null;
   }
   recomputeSummary();
   notify();
@@ -366,4 +373,37 @@ export function buildDiffSummary() {
   }
 
   return diffs;
+}
+
+export function hasOfficialCatNames(lang = "zh") {
+  const pools = store.catalog?.cat_names?.[lang] || store.catalog?.cat_names?.zh;
+  return Boolean(pools && (pools.male?.length || pools.female?.length || pools.neutral?.length));
+}
+
+export function pickRandomCatName(sex = 0, lang = "zh", excludeName = "") {
+  const pools = store.catalog?.cat_names?.[lang] || store.catalog?.cat_names?.zh;
+  if (!pools) return `战棋喵#${(store.state?.cats?.length || 0) + 1}`;
+
+  const male = pools.male || [];
+  const female = pools.female || [];
+  const neutral = pools.neutral || [];
+
+  let candidates;
+  if (Number(sex) === 0) {
+    candidates = [...male, ...neutral];
+  } else if (Number(sex) === 1) {
+    candidates = [...female, ...neutral];
+  } else {
+    candidates = neutral.length ? [...neutral] : [...male, ...female];
+  }
+
+  if (!candidates.length) candidates = [...male, ...female, ...neutral];
+  if (!candidates.length) return `战棋喵#${(store.state?.cats?.length || 0) + 1}`;
+
+  const used = new Set((store.state?.cats || []).map((c) => c.name));
+  if (excludeName) used.add(excludeName);
+  const unused = candidates.filter((nm) => !used.has(nm));
+  const fallbackDifferent = excludeName ? candidates.filter((nm) => nm !== excludeName) : candidates;
+  const pool = unused.length ? unused : fallbackDifferent.length ? fallbackDifferent : candidates;
+  return pool[Math.floor(Math.random() * pool.length)];
 }

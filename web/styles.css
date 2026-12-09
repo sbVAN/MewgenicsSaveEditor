@@ -775,6 +775,49 @@ dialog.modal::backdrop { background: rgba(30, 24, 18, 0.55); }
 .toast.toast-ok { background: var(--emerald); color: #fff; }
 .toast.toast-err { background: var(--crimson); color: #fff; }
 
+/* Game Status Badge & Hot-Reload Banner */
+.game-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  border: 1.5px solid var(--border-soft);
+  white-space: nowrap;
+}
+.game-status-pill.status-idle {
+  background: var(--emerald-soft);
+  color: var(--emerald);
+  border-color: #b7dec9;
+}
+.game-status-pill.status-running {
+  background: var(--blue-soft);
+  color: var(--blue);
+  border-color: #bfd1ee;
+}
+.game-status-pill.status-locked {
+  background: var(--amber-soft);
+  color: var(--amber);
+  border-color: #ebd09e;
+}
+
+.hot-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 16px;
+  background: var(--amber-soft);
+  color: var(--ink);
+  border-bottom: 1.5px solid var(--amber);
+  font-size: 12px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
 /* Responsive */
 @media (max-width: 980px) {
   .workspace-grid { grid-template-columns: 1fr; }

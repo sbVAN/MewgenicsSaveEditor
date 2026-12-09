@@ -48,6 +48,7 @@ from core.gpak_catalog import (  # noqa: E402
 )
 from core.save_manager import (  # noqa: E402
     ARCHETYPE_BUILDS,
+    SaveConflictError,
     _decode_prop_value,
     _ensure_cat_in_house,
     _get_prop,
@@ -58,6 +59,7 @@ from core.save_manager import (  # noqa: E402
     compute_save_summary,
     create_new_cat_in_state,
     discover_saves,
+    get_save_live_status,
     list_backups,
     load_save,
     randomize_cat_skills,
@@ -77,11 +79,14 @@ class EditorContext:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._catalog: dict[str, Any] | None = None
+        self._catalog_mtime_ns: int | None = None
 
     def get_catalog(self) -> dict[str, Any]:
         with self._lock:
-            if self._catalog is None:
+            cur_mtime_ns = CATALOG_PATH.stat().st_mtime_ns if CATALOG_PATH.is_file() else None
+            if self._catalog is None or (cur_mtime_ns is not None and cur_mtime_ns != self._catalog_mtime_ns):
                 self._catalog = ensure_catalog(CATALOG_PATH)
+                self._catalog_mtime_ns = CATALOG_PATH.stat().st_mtime_ns if CATALOG_PATH.is_file() else cur_mtime_ns
             return self._catalog
 
     def rebuild_catalog(self, gpak_path: Path | None = None) -> dict[str, Any]:
@@ -91,6 +96,7 @@ class EditorContext:
             out_path.parent.mkdir(parents=True, exist_ok=True)
             out_path.write_text(json.dumps(cat, ensure_ascii=False, indent=2), encoding="utf-8")
             self._catalog = cat
+            self._catalog_mtime_ns = out_path.stat().st_mtime_ns if out_path.is_file() else None
             return cat
 
 
@@ -155,6 +161,14 @@ class MewEditorHandler(BaseHTTPRequestHandler):
                     extra.append(UPLOAD_DIR)
                 saves = discover_saves(extra_roots=extra)
                 self._send_json(200, {"ok": True, "saves": saves})
+                return
+
+            if path == "/api/save/status":
+                save_path = (qs.get("path") or [""])[0]
+                if not save_path:
+                    self._send_json(400, {"ok": False, "error": "缺少 path 参数"})
+                    return
+                self._send_json(200, {"ok": True, "status": get_save_live_status(save_path)})
                 return
 
             if path == "/api/backups":
@@ -222,7 +236,27 @@ class MewEditorHandler(BaseHTTPRequestHandler):
                 if not save_path or not isinstance(state, dict):
                     self._send_json(400, {"ok": False, "error": "缺少存档路径或状态数据"})
                     return
-                res = apply_and_save(save_path, state, create_bak=bool(body.get("create_backup", True)))
+                exp_ns = body.get("expected_mtime_ns")
+                force_ov = bool(body.get("force_overwrite", False))
+                try:
+                    res = apply_and_save(
+                        save_path,
+                        state,
+                        create_bak=bool(body.get("create_backup", True)),
+                        expected_mtime_ns=int(exp_ns) if exp_ns is not None else None,
+                        force_overwrite=force_ov,
+                    )
+                except SaveConflictError as exc:
+                    self._send_json(
+                        409,
+                        {
+                            "ok": False,
+                            "code": "SAVE_MODIFIED_EXTERNALLY",
+                            "error": str(exc),
+                            "current_mtime_ns": exc.current_mtime_ns,
+                        },
+                    )
+                    return
                 refreshed = load_save(save_path)
                 self._send_json(200, {"ok": True, "result": res, "state": refreshed})
                 return

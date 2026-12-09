@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import base64
 import copy
+import ctypes
 import datetime as dt
 import os
 import random
 import shutil
 import sqlite3
+import sys
 import tempfile
+import time
 import uuid
 from pathlib import Path
 from typing import Any
@@ -380,12 +383,16 @@ def load_save(path: Path | str) -> dict[str, Any]:
     finally:
         con.close()
 
+    save_stat = save_path.stat()
     props_encoded = {k: _encode_prop_value(v) for k, v in sorted(props_raw.items())}
     summary = compute_save_summary(cats_list, furniture_list, inv_storage, props_raw)
 
     return {
         "path": str(save_path),
         "name": save_path.name,
+        "file_mtime_ns": save_stat.st_mtime_ns,
+        "file_mtime": dt.datetime.fromtimestamp(save_stat.st_mtime).strftime("%Y-%m-%d %H:%M:%S"),
+        "file_size": save_stat.st_size,
         "summary": summary,
         "max_used_key": max(max_cat_key, ped_max_key),
         "cats": cats_list,
@@ -476,6 +483,166 @@ def list_backups(save_path: Path | str) -> list[dict[str, Any]]:
     return items
 
 
+class SaveConflictError(RuntimeError):
+    """Raised when the `.sav` file on disk changed externally after loading."""
+
+    def __init__(self, message: str, expected_mtime_ns: int, current_mtime_ns: int) -> None:
+        super().__init__(message)
+        self.expected_mtime_ns = expected_mtime_ns
+        self.current_mtime_ns = current_mtime_ns
+
+
+def is_game_running(process_names: tuple[str, ...] = ("mewgenics.exe",)) -> bool:
+    """Return True if Mewgenics is currently running on Windows (no subprocess)."""
+    if sys.platform != "win32":
+        return False
+    targets = {p.lower() for p in process_names}
+    try:
+        class _PROCESSENTRY32W(ctypes.Structure):
+            _fields_ = [
+                ("dwSize", ctypes.c_uint32),
+                ("cntUsage", ctypes.c_uint32),
+                ("th32ProcessID", ctypes.c_uint32),
+                ("th32DefaultHeapID", ctypes.c_size_t),
+                ("th32ModuleID", ctypes.c_uint32),
+                ("cntThreads", ctypes.c_uint32),
+                ("th32ParentProcessID", ctypes.c_uint32),
+                ("pcPriClassBase", ctypes.c_int32),
+                ("dwFlags", ctypes.c_uint32),
+                ("szExeFile", ctypes.c_wchar * 260),
+            ]
+
+        kernel32 = ctypes.windll.kernel32
+        kernel32.CreateToolhelp32Snapshot.argtypes = [ctypes.c_uint32, ctypes.c_uint32]
+        kernel32.CreateToolhelp32Snapshot.restype = ctypes.c_void_p
+        kernel32.Process32FirstW.argtypes = [ctypes.c_void_p, ctypes.POINTER(_PROCESSENTRY32W)]
+        kernel32.Process32FirstW.restype = ctypes.c_int
+        kernel32.Process32NextW.argtypes = [ctypes.c_void_p, ctypes.POINTER(_PROCESSENTRY32W)]
+        kernel32.Process32NextW.restype = ctypes.c_int
+        kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+        kernel32.CloseHandle.restype = ctypes.c_int
+
+        invalid = ctypes.c_void_p(-1).value
+        snap = kernel32.CreateToolhelp32Snapshot(0x2, 0)
+        if not snap or snap == invalid:
+            return False
+        try:
+            entry = _PROCESSENTRY32W()
+            entry.dwSize = ctypes.sizeof(_PROCESSENTRY32W)
+            ok = kernel32.Process32FirstW(snap, ctypes.byref(entry))
+            while ok:
+                if entry.szExeFile and entry.szExeFile.lower() in targets:
+                    return True
+                ok = kernel32.Process32NextW(snap, ctypes.byref(entry))
+            return False
+        finally:
+            kernel32.CloseHandle(snap)
+    except Exception:
+        return False
+
+
+def is_file_locked(path: Path) -> bool:
+    """Return True if another process holds a conflicting lock on `path` on Windows."""
+    if sys.platform != "win32" or not path.is_file():
+        return False
+    try:
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateFileW.argtypes = [
+            ctypes.c_wchar_p,
+            ctypes.c_uint32,
+            ctypes.c_uint32,
+            ctypes.c_void_p,
+            ctypes.c_uint32,
+            ctypes.c_uint32,
+            ctypes.c_void_p,
+        ]
+        kernel32.CreateFileW.restype = ctypes.c_void_p
+        kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+        kernel32.CloseHandle.restype = ctypes.c_int
+
+        invalid = ctypes.c_void_p(-1).value
+        handle = kernel32.CreateFileW(str(path), 0xC0000000, 0, None, 3, 0x80, None)
+        if handle and handle != invalid:
+            kernel32.CloseHandle(handle)
+            return False
+        err = ctypes.get_last_error()
+        return err in (32, 33)
+    except Exception:
+        return False
+
+
+def get_save_live_status(path: Path | str) -> dict[str, Any]:
+    """Inspect save file mtime, game process status, and SQLite lock/journal state."""
+    p = Path(path)
+    exists = p.is_file()
+    wal = p.parent / f"{p.name}-wal"
+    journal = p.parent / f"{p.name}-journal"
+    has_wal = wal.is_file() and wal.stat().st_size > 0
+    has_journal = journal.is_file() and journal.stat().st_size > 0
+
+    mtime_ns = 0
+    mtime_str = ""
+    size = 0
+    if exists:
+        st = p.stat()
+        mtime_ns = st.st_mtime_ns
+        mtime_str = dt.datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M:%S")
+        size = st.st_size
+
+    return {
+        "exists": exists,
+        "path": str(p),
+        "mtime_ns": mtime_ns,
+        "mtime": mtime_str,
+        "size": size,
+        "game_running": is_game_running(),
+        "file_locked": is_file_locked(p) if exists else False,
+        "has_wal": has_wal,
+        "has_journal": has_journal,
+    }
+
+
+def _write_via_sqlite_online_backup(src_tmp: Path, dst_save: Path) -> None:
+    """Fallback write via SQLite online backup API when destination file handle is shared-open."""
+    src_con = sqlite3.connect(f"file:{src_tmp}?mode=ro", uri=True)
+    dst_con = sqlite3.connect(dst_save, timeout=3.0)
+    try:
+        src_con.backup(dst_con)
+        integrity = dst_con.execute("PRAGMA integrity_check").fetchone()[0]
+        if integrity != "ok":
+            raise RuntimeError(f"SQLite 在线备份校验失败: {integrity}")
+    finally:
+        src_con.close()
+        dst_con.close()
+
+
+def _replace_or_backup_commit(tmp_path: Path, target_path: Path) -> str:
+    """Replace `target_path` atomically, retrying on transient locks and falling back to SQLite online backup."""
+    last_perm: PermissionError | None = None
+    for delay in (0.0, 0.15, 0.3, 0.5):
+        if delay:
+            time.sleep(delay)
+        try:
+            os.replace(tmp_path, target_path)
+            return "atomic_replace"
+        except PermissionError as exc:
+            last_perm = exc
+    try:
+        _write_via_sqlite_online_backup(tmp_path, target_path)
+        tmp_path.unlink(missing_ok=True)
+        return "sqlite_online_backup"
+    except sqlite3.OperationalError as exc:
+        raise RuntimeError(
+            "存档文件正被游戏锁定写入中，请先在游戏内退回【标题主菜单】（或关闭游戏）后再点保存。"
+        ) from exc
+    except Exception as exc:
+        if last_perm is not None:
+            raise RuntimeError(
+                "存档文件正被游戏锁定写入中，请先在游戏内退回【标题主菜单】（或关闭游戏）后再点保存。"
+            ) from last_perm
+        raise
+
+
 def restore_backup(save_path: Path | str, backup_path: Path | str) -> dict[str, Any]:
     sp = Path(save_path)
     bp = Path(backup_path)
@@ -492,18 +659,39 @@ def restore_backup(save_path: Path | str, backup_path: Path | str) -> dict[str, 
     pre_restore = create_backup(sp, tag="before_restore") if sp.is_file() else None
     tmp_path = sp.parent / f".tmp_restore_{uuid.uuid4().hex}.sav"
     shutil.copy2(bp, tmp_path)
-    os.replace(tmp_path, sp)
+    try:
+        write_mode = _replace_or_backup_commit(tmp_path, sp)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
     return {
         "restored_from": str(bp),
         "safety_backup": str(pre_restore) if pre_restore else None,
+        "write_mode": write_mode,
+        "file_mtime_ns": sp.stat().st_mtime_ns,
     }
 
 
-def apply_and_save(path: Path | str, state: dict[str, Any], create_bak: bool = True) -> dict[str, Any]:
-    """Apply full structured `state` back to `.sav` atomically with pre-backup and read-back verification."""
+def apply_and_save(
+    path: Path | str,
+    state: dict[str, Any],
+    create_bak: bool = True,
+    expected_mtime_ns: int | None = None,
+    force_overwrite: bool = False,
+) -> dict[str, Any]:
+    """Apply full structured `state` back to `.sav` atomically with conflict check, pre-backup, and read-back verification."""
     save_path = Path(path)
     if not save_path.is_file():
         raise FileNotFoundError(f"目标存档不存在: {save_path}")
+
+    if expected_mtime_ns is not None and not force_overwrite:
+        cur_ns = save_path.stat().st_mtime_ns
+        if cur_ns != int(expected_mtime_ns):
+            raise SaveConflictError(
+                "磁盘上的存档在你打开后已被游戏更新，请先点击「热重载」读取最新存档，或勾选强制覆盖。",
+                expected_mtime_ns=int(expected_mtime_ns),
+                current_mtime_ns=cur_ns,
+            )
 
     backup_path = create_backup(save_path, tag="auto") if create_bak else None
     tmp_path = save_path.parent / f".tmp_save_{os.getpid()}_{uuid.uuid4().hex[:8]}.sav"
@@ -645,7 +833,7 @@ def apply_and_save(path: Path | str, state: dict[str, Any], create_bak: bool = T
         finally:
             con.close()
 
-        os.replace(tmp_path, save_path)
+        write_mode = _replace_or_backup_commit(tmp_path, save_path)
     except Exception:
         if tmp_path.exists():
             tmp_path.unlink(missing_ok=True)
@@ -655,6 +843,8 @@ def apply_and_save(path: Path | str, state: dict[str, Any], create_bak: bool = T
         "saved_path": str(save_path),
         "backup_path": str(backup_path) if backup_path else None,
         "cats_written": len(state.get("cats", [])),
+        "write_mode": write_mode,
+        "file_mtime_ns": save_path.stat().st_mtime_ns,
     }
 
 

@@ -1157,6 +1157,32 @@ def build_catalog(
     for pid, pobj in passives.items():
         pobj["rollable"] = pid in rollable_pa_set
 
+    # 8. Official cat random name pools from data/catnames_*.txt
+    cat_names: dict[str, dict[str, list[str]]] = {
+        "zh": {"male": [], "female": [], "neutral": []},
+        "en": {"male": [], "female": [], "neutral": []},
+    }
+    name_file_map = (
+        ("zh", "male", "data/catnames_male_zh-cn.txt"),
+        ("zh", "female", "data/catnames_female_zh-cn.txt"),
+        ("zh", "neutral", "data/catnames_neutral_zh-cn.txt"),
+        ("en", "male", "data/catnames_male_en.txt"),
+        ("en", "female", "data/catnames_female_en.txt"),
+        ("en", "neutral", "data/catnames_neutral_en.txt"),
+    )
+    if gpak is not None:
+        for lang_key, gender_key, rel_fn in name_file_map:
+            if rel_fn not in gpak.entries:
+                continue
+            seen_names: set[str] = set()
+            cleaned_names: list[str] = []
+            for raw_line in gpak.read_text(rel_fn).splitlines():
+                nm = _clean_loc_text(raw_line)
+                if nm and nm not in seen_names:
+                    seen_names.add(nm)
+                    cleaned_names.append(nm)
+            cat_names[lang_key][gender_key] = cleaned_names
+
     catalog = {
         "meta": {
             "source": source_mode,
@@ -1170,10 +1196,13 @@ def build_catalog(
                 "furniture": len(furniture),
                 "rollable_abilities": len(rollable_ab_set),
                 "rollable_passives": len(rollable_pa_set),
+                "cat_names_zh": sum(len(v) for v in cat_names["zh"].values()),
+                "cat_names_en": sum(len(v) for v in cat_names["en"].values()),
             },
         },
         "classes": CLASS_DEFINITIONS,
         "rollable_pools": rollable_pools,
+        "cat_names": cat_names,
         "areas": AREA_FLAGS,
         "house_upgrades": HOUSE_UPGRADES,
         "tink_flags": TINK_INFO_FLAGS,

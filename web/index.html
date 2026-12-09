@@ -22,8 +22,11 @@
         <span class="muted">尚未加载存档</span>
       </div>
 
+      <span class="game-status-pill hidden" id="gameStatusBadge"></span>
+
       <div class="topbar-actions">
         <span class="dirty-pill hidden" id="dirtyBadge">有未保存修改</span>
+        <button class="btn btn-ghost" id="btnReloadSave" disabled title="从磁盘重新读取当前存档（退回主菜单后可热更新）">🔄 热重载</button>
         <button class="btn btn-ghost" id="btnUndo" disabled title="还原到刚打开时的存档状态">撤销全部改动</button>
         <button class="btn btn-ghost" id="btnBackups" disabled>备份与还原</button>
         <button class="btn btn-ghost" id="btnDownloadSav" disabled title="导出修改后的 .sav 文件">导出 .sav</button>
@@ -51,7 +54,7 @@
 
         <div class="sidebar-footer" id="sidebarFooter">
           <div class="tip-box">
-            <strong>战棋玩家提示：</strong>修改本地存档前请先关闭游戏；每次保存都会自动在同目录 <code>editor_backups/</code> 创建备份。
+            <strong>开着游戏热改用法：</strong>在游戏内<strong>退回到标题主菜单</strong>（无需关闭游戏），修改器会自动检测更新；改完点保存后，回游戏点「继续游戏」即可生效。每次写入都会在同目录 <code>editor_backups/</code> 自动备份。
           </div>
         </div>
       </aside>
@@ -65,6 +68,8 @@
           <button class="tab-btn" data-tab="furniture">🏠 家具与房屋 <span class="tab-count" id="tabFurnCount">0</span></button>
           <button class="tab-btn" data-tab="world">🌍 资源与进度</button>
         </nav>
+
+        <div id="hotReloadBanner" class="hot-banner hidden"></div>
 
         <div class="tab-viewport" id="tabViewport">
           <div class="welcome-card">
@@ -127,10 +132,18 @@
       <button class="btn btn-xs btn-ghost" data-close="createCatDialog">✕</button>
     </div>
     <form id="createCatForm" class="modal-body form-stack">
-      <label class="field">
-        <span>猫咪名字</span>
-        <input type="text" id="newCatName" class="input" value="战棋喵" required />
-      </label>
+      <div class="field">
+        <span>猫咪名字（源自游戏官方名库）</span>
+        <div class="row" style="gap:6px">
+          <input type="text" id="newCatName" class="input" style="flex:1" value="战棋喵" required />
+          <select id="newCatNameLang" class="input input-sm" style="width:74px" title="随机名库语言">
+            <option value="zh" selected>中文</option>
+            <option value="en">英文</option>
+          </select>
+          <button type="button" class="btn btn-sm btn-ghost" id="btnRollNewCatName" title="从游戏自带随机名库抽取一个名字">🎲 随机</button>
+        </div>
+        <span id="newCatNameHint" class="small hidden" style="color:var(--crimson)"></span>
+      </div>
       <label class="field">
         <span>选择职业与流派模板</span>
         <select id="newCatArchetype" class="input"></select>

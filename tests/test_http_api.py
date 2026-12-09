@@ -73,6 +73,8 @@ class TestHttpApiHandlers(unittest.TestCase):
         cat = json.loads(cat_b.decode("utf-8"))
         self.assertTrue(cat["ok"])
         self.assertGreaterEqual(cat["catalog"]["meta"]["counts"]["abilities"], 1900)
+        self.assertGreaterEqual(len(cat["catalog"].get("cat_names", {}).get("zh", {}).get("male", [])), 2000)
+        self.assertGreaterEqual(len(cat["catalog"].get("cat_names", {}).get("en", {}).get("neutral", [])), 5000)
         self.assertEqual(len(cat["archetypes"]), 7)
 
         code, _, sv_b = _dispatch("GET", "/api/saves")
@@ -134,11 +136,35 @@ class TestHttpApiHandlers(unittest.TestCase):
         state = json.loads(im_b.decode("utf-8"))["state"]
         self.assertEqual(state["summary"]["total_cats"], 6)
 
-        # Write save
-        code, _, wr_b = _dispatch("POST", "/api/save/write", {"path": str(self.test_sav), "state": state})
+        # Live status check
+        code, _, st_b = _dispatch("GET", f"/api/save/status?path={urllib.parse.quote(str(self.test_sav))}")
+        self.assertEqual(code, 200)
+        status_obj = json.loads(st_b.decode("utf-8"))["status"]
+        self.assertTrue(status_obj["exists"])
+        self.assertGreater(status_obj["mtime_ns"], 0)
+
+        # Conflict 409 check on stale expected_mtime_ns
+        stale_ns = status_obj["mtime_ns"] - 1_000_000_000
+        code, _, cf_b = _dispatch(
+            "POST",
+            "/api/save/write",
+            {"path": str(self.test_sav), "state": state, "expected_mtime_ns": stale_ns},
+        )
+        self.assertEqual(code, 409)
+        cf = json.loads(cf_b.decode("utf-8"))
+        self.assertFalse(cf["ok"])
+        self.assertEqual(cf["code"], "SAVE_MODIFIED_EXTERNALLY")
+
+        # Write save with matching expected_mtime_ns
+        code, _, wr_b = _dispatch(
+            "POST",
+            "/api/save/write",
+            {"path": str(self.test_sav), "state": state, "expected_mtime_ns": status_obj["mtime_ns"]},
+        )
         self.assertEqual(code, 200)
         wr = json.loads(wr_b.decode("utf-8"))
         self.assertTrue(wr["ok"])
+        self.assertIn(wr["result"]["write_mode"], ("atomic_replace", "sqlite_online_backup"))
         reloaded = next(c for c in wr["state"]["cats"] if c["key"] == new_key)
         self.assertEqual(reloaded["mutations"]["body"], 301)
         self.assertEqual(reloaded["mutations"]["ear_l"], 335)

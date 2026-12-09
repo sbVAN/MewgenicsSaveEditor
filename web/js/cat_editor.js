@@ -11,7 +11,9 @@ import {
   formatBB,
   formatStatsZh,
   getProp,
+  hasOfficialCatNames,
   itemKindZh,
+  pickRandomCatName,
   removeCatFromHouse,
   replaceStateFromServer,
   store,
@@ -56,10 +58,14 @@ function getClassLabel(clsId) {
   return c ? `${c.name_zh} (${c.id})` : clsId;
 }
 
+function catStatSum(c) {
+  return (c.total_stats || []).reduce((a, b) => a + b, 0);
+}
+
 function getFilteredCats() {
   const cats = store.state?.cats || [];
   const q = store.catSearch.trim().toLowerCase();
-  return cats.filter((c) => {
+  const list = cats.filter((c) => {
     if (store.catFilter === "in_house" && (!c.in_house || c.dead || c.retired)) return false;
     if (store.catFilter === "retired" && !c.retired) return false;
     if (store.catFilter === "gone" && !c.dead && !c.donated) return false;
@@ -71,13 +77,23 @@ function getFilteredCats() {
     }
     return true;
   });
+
+  const sortMode = store.catSort || "newest";
+  list.sort((a, b) => {
+    if (sortMode === "oldest") return a.key - b.key;
+    if (sortMode === "stats_desc") return catStatSum(b) - catStatSum(a) || b.key - a.key;
+    if (sortMode === "level_desc") return (b.level || 0) - (a.level || 0) || b.key - a.key;
+    return b.key - a.key;
+  });
+  return list;
 }
 
-function getSelectedCat() {
+function getSelectedCat(filtered = null) {
   const cats = store.state?.cats || [];
   let cat = cats.find((c) => c.key === store.selectedCatKey);
   if (!cat && cats.length) {
-    cat = cats[0];
+    const ordered = filtered && filtered.length ? filtered : [...cats].sort((a, b) => b.key - a.key);
+    cat = ordered[0];
     store.selectedCatKey = cat.key;
   }
   return cat || null;
@@ -102,7 +118,7 @@ export function renderCatEditor(container, { toast, openCreateModal }) {
   }
 
   const filtered = getFilteredCats();
-  const cat = getSelectedCat();
+  const cat = getSelectedCat(filtered);
 
   container.innerHTML = `
     <div class="cat-layout">
@@ -136,15 +152,30 @@ export function renderCatEditor(container, { toast, openCreateModal }) {
             .join("")}
         </div>
 
-        <select id="catClassFilterSel" class="input input-sm">
-          <option value="all">筛选职业：全部</option>
-          ${(store.catalog?.classes || [])
-            .map(
-              (cls) =>
-                `<option value="${cls.id}" ${store.catClassFilter === cls.id ? "selected" : ""}>${cls.name_zh}</option>`
-            )
-            .join("")}
-        </select>
+        <div class="grid-2" style="gap:6px">
+          <select id="catClassFilterSel" class="input input-sm">
+            <option value="all">职业：全部</option>
+            ${(store.catalog?.classes || [])
+              .map(
+                (cls) =>
+                  `<option value="${cls.id}" ${store.catClassFilter === cls.id ? "selected" : ""}>${cls.name_zh}</option>`
+              )
+              .join("")}
+          </select>
+          <select id="catSortSel" class="input input-sm" title="猫咪列表排序方式">
+            ${[
+              ["newest", "最新优先"],
+              ["oldest", "最早优先"],
+              ["stats_desc", "七维总和"],
+              ["level_desc", "等级最高"],
+            ]
+              .map(
+                ([sid, slbl]) =>
+                  `<option value="${sid}" ${(store.catSort || "newest") === sid ? "selected" : ""}>${slbl}</option>`
+              )
+              .join("")}
+          </select>
+        </div>
 
         <div class="roster-list" id="rosterList"></div>
       </div>
@@ -234,6 +265,12 @@ export function renderCatEditor(container, { toast, openCreateModal }) {
     renderCatEditor(container, { toast, openCreateModal });
   });
 
+  container.querySelector("#catSortSel").addEventListener("change", (e) => {
+    store.catSort = e.target.value;
+    savedRosterScrollTop = 0;
+    renderCatEditor(container, { toast, openCreateModal });
+  });
+
   container.querySelector("#btnNewCat").addEventListener("click", () => openCreateModal());
 
   container.querySelector("#importMewcatInput").addEventListener("change", async (e) => {
@@ -287,7 +324,10 @@ function renderCatDetail(area, cat, toast) {
       <div class="row-between row-wrap">
         <div class="row-wrap" style="flex:1">
           <strong class="mono">#${cat.key}</strong>
-          <input type="text" id="catNameInput" class="input input-sm" style="width:170px;font-weight:800" value="${cat.name.replaceAll('"', "&quot;")}" />
+          <div class="row" style="gap:4px">
+            <input type="text" id="catNameInput" class="input input-sm" style="width:155px;font-weight:800" value="${cat.name.replaceAll('"', "&quot;")}" />
+            <button type="button" class="btn btn-xs btn-ghost" id="btnRollCatName" title="从游戏官方名库随机改名（按性别匹配）">🎲</button>
+          </div>
           <select id="catSexSel" class="input input-sm" style="width:110px">
             <option value="0" ${cat.sex === 0 ? "selected" : ""}>公猫 ♂</option>
             <option value="1" ${cat.sex === 1 ? "selected" : ""}>母猫 ♀</option>
@@ -349,6 +389,19 @@ function renderCatDetail(area, cat, toast) {
       const target = s.cats.find((x) => x.key === cat.key);
       if (target) target.name = val;
     });
+  });
+
+  area.querySelector("#btnRollCatName").addEventListener("click", () => {
+    if (!hasOfficialCatNames("zh")) {
+      toast("后台服务未加载到官方名库：请重启修改器后再刷新页面", "err");
+      return;
+    }
+    const newName = pickRandomCatName(cat.sex, "zh", cat.name);
+    updateState((s) => {
+      const target = s.cats.find((x) => x.key === cat.key);
+      if (target) target.name = newName;
+    });
+    toast(`已为 #${cat.key} 随机取名：${newName}`, "ok");
   });
 
   area.querySelector("#catSexSel").addEventListener("change", (e) => {
