@@ -161,7 +161,7 @@ export function setCatalog(catalog, archetypes = []) {
 export function loadNewState(newState) {
   store.originalState = structuredClone(newState);
   store.state = structuredClone(newState);
-  store.loadedMtimeNs = newState.file_mtime_ns ?? null;
+  store.loadedMtimeNs = newState.file_mtime_ns != null ? String(newState.file_mtime_ns) : null;
   store.externalChanged = false;
   store.dirty = false;
   if (

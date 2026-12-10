@@ -321,7 +321,7 @@ def load_save(path: Path | str) -> dict[str, Any]:
         house_unlocks = (
             HouseUnlocks.parse(files_raw["house_unlocks"])
             if "house_unlocks" in files_raw and files_raw["house_unlocks"]
-            else HouseUnlocks(ver=1, house_name="House1", rooms=["Default"], extra=0)
+            else HouseUnlocks(ver=1, house_name="House1", rooms=["Default"], available_upgrades=[])
         )
 
         unlocks = (
@@ -390,7 +390,7 @@ def load_save(path: Path | str) -> dict[str, Any]:
     return {
         "path": str(save_path),
         "name": save_path.name,
-        "file_mtime_ns": save_stat.st_mtime_ns,
+        "file_mtime_ns": str(save_stat.st_mtime_ns),
         "file_mtime": dt.datetime.fromtimestamp(save_stat.st_mtime).strftime("%Y-%m-%d %H:%M:%S"),
         "file_size": save_stat.st_size,
         "summary": summary,
@@ -401,12 +401,14 @@ def load_save(path: Path | str) -> dict[str, Any]:
         "house_state": {
             "ver": house_state.ver,
             "placements": [p.to_dict() for p in house_state.placements],
+            **({"trailing_b64": base64.b64encode(house_state.trailing).decode("ascii")} if house_state.trailing else {}),
         },
         "house_unlocks": {
             "ver": house_unlocks.ver,
             "house_name": house_unlocks.house_name,
             "rooms": house_unlocks.rooms,
-            "extra": house_unlocks.extra,
+            "available_upgrades": house_unlocks.available_upgrades,
+            **({"trailing_b64": base64.b64encode(house_unlocks.trailing).decode("ascii")} if house_unlocks.trailing else {}),
         },
         "unlocks": {
             "ver": unlocks.ver,
@@ -486,10 +488,10 @@ def list_backups(save_path: Path | str) -> list[dict[str, Any]]:
 class SaveConflictError(RuntimeError):
     """Raised when the `.sav` file on disk changed externally after loading."""
 
-    def __init__(self, message: str, expected_mtime_ns: int, current_mtime_ns: int) -> None:
+    def __init__(self, message: str, expected_mtime_ns: str | int, current_mtime_ns: str | int) -> None:
         super().__init__(message)
-        self.expected_mtime_ns = expected_mtime_ns
-        self.current_mtime_ns = current_mtime_ns
+        self.expected_mtime_ns = str(expected_mtime_ns)
+        self.current_mtime_ns = str(current_mtime_ns)
 
 
 def is_game_running(process_names: tuple[str, ...] = ("mewgenics.exe",)) -> bool:
@@ -592,7 +594,7 @@ def get_save_live_status(path: Path | str) -> dict[str, Any]:
     return {
         "exists": exists,
         "path": str(p),
-        "mtime_ns": mtime_ns,
+        "mtime_ns": str(mtime_ns) if exists else "",
         "mtime": mtime_str,
         "size": size,
         "game_running": is_game_running(),
@@ -668,7 +670,7 @@ def restore_backup(save_path: Path | str, backup_path: Path | str) -> dict[str, 
         "restored_from": str(bp),
         "safety_backup": str(pre_restore) if pre_restore else None,
         "write_mode": write_mode,
-        "file_mtime_ns": sp.stat().st_mtime_ns,
+        "file_mtime_ns": str(sp.stat().st_mtime_ns),
     }
 
 
@@ -676,7 +678,7 @@ def apply_and_save(
     path: Path | str,
     state: dict[str, Any],
     create_bak: bool = True,
-    expected_mtime_ns: int | None = None,
+    expected_mtime_ns: int | str | None = None,
     force_overwrite: bool = False,
 ) -> dict[str, Any]:
     """Apply full structured `state` back to `.sav` atomically with conflict check, pre-backup, and read-back verification."""
@@ -684,12 +686,13 @@ def apply_and_save(
     if not save_path.is_file():
         raise FileNotFoundError(f"目标存档不存在: {save_path}")
 
-    if expected_mtime_ns is not None and not force_overwrite:
-        cur_ns = save_path.stat().st_mtime_ns
-        if cur_ns != int(expected_mtime_ns):
+    exp_str = str(expected_mtime_ns).strip() if expected_mtime_ns not in (None, "") else None
+    if exp_str is not None and not force_overwrite:
+        cur_ns = str(save_path.stat().st_mtime_ns)
+        if cur_ns != exp_str:
             raise SaveConflictError(
                 "磁盘上的存档在你打开后已被游戏更新，请先点击「热重载」读取最新存档，或勾选强制覆盖。",
-                expected_mtime_ns=int(expected_mtime_ns),
+                expected_mtime_ns=exp_str,
                 current_mtime_ns=cur_ns,
             )
 
@@ -724,7 +727,12 @@ def apply_and_save(
             if "house_state" in state:
                 hs_obj = state["house_state"]
                 placements = [HouseCatPlacement.from_dict(p) for p in hs_obj.get("placements", [])]
-                hs_bytes = HouseState(ver=int(hs_obj.get("ver", 0)), placements=placements).serialize()
+                hs_trailing = base64.b64decode(hs_obj["trailing_b64"]) if hs_obj.get("trailing_b64") else b""
+                hs_bytes = HouseState(
+                    ver=int(hs_obj.get("ver", 0)),
+                    placements=placements,
+                    trailing=hs_trailing,
+                ).serialize()
                 con.execute(
                     "INSERT INTO files(key, data) VALUES('house_state', ?) "
                     "ON CONFLICT(key) DO UPDATE SET data=excluded.data",
@@ -734,11 +742,13 @@ def apply_and_save(
             # 3. House unlocks
             if "house_unlocks" in state:
                 hu_obj = state["house_unlocks"]
+                hu_trailing = base64.b64decode(hu_obj["trailing_b64"]) if hu_obj.get("trailing_b64") else b""
                 hu_bytes = HouseUnlocks(
                     ver=int(hu_obj.get("ver", 1)),
                     house_name=str(hu_obj.get("house_name", "House1")),
                     rooms=[str(r) for r in hu_obj.get("rooms", ["Default"])],
-                    extra=int(hu_obj.get("extra", 0)),
+                    available_upgrades=[str(u) for u in hu_obj.get("available_upgrades", [])],
+                    trailing=hu_trailing,
                 ).serialize()
                 con.execute(
                     "INSERT INTO files(key, data) VALUES('house_unlocks', ?) "
@@ -844,7 +854,7 @@ def apply_and_save(
         "backup_path": str(backup_path) if backup_path else None,
         "cats_written": len(state.get("cats", [])),
         "write_mode": write_mode,
-        "file_mtime_ns": save_path.stat().st_mtime_ns,
+        "file_mtime_ns": str(save_path.stat().st_mtime_ns),
     }
 
 
@@ -1026,12 +1036,14 @@ def apply_quick_preset(
         for tf in TINK_INFO_FLAGS:
             _set_prop(st, tf["flag"], 1)
 
-        hu = st.setdefault("house_unlocks", {"ver": 1, "house_name": "House1", "rooms": [], "extra": 0})
+        hu = st.setdefault("house_unlocks", {"ver": 1, "house_name": "House1", "rooms": [], "available_upgrades": []})
         rooms = list(hu.get("rooms", []))
         for rm in HOUSE_UPGRADES:
             if rm["id"] not in rooms:
                 rooms.append(rm["id"])
         hu["rooms"] = rooms
+        rooms_set = set(rooms)
+        hu["available_upgrades"] = [u for u in hu.get("available_upgrades", []) if u not in rooms_set]
         _set_prop(st, "house_storage_upgrades", 7)
         _set_prop(st, "butch_box_unlocked", 1)
         _set_prop(st, "house_pipe_unlocked", 1)

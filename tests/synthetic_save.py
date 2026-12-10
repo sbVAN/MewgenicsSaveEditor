@@ -96,7 +96,12 @@ def create_synthetic_save(path: Path) -> Path:
         ],
     ).serialize()
 
-    house_unlocks = HouseUnlocks(ver=1, house_name="House1", rooms=["Default"], extra=0).serialize()
+    house_unlocks = HouseUnlocks(
+        ver=1,
+        house_name="House2",
+        rooms=["Default", "SmallHouse_Attic"],
+        available_upgrades=["LargeHouse", "LargeHouse_Floor2Large"],
+    ).serialize()
 
     unlocks = UnlocksState(
         ver=3,

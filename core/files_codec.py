@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import base64
 import re
 import struct
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from .binary_io import BinReader, BinWriter
@@ -37,6 +38,7 @@ class HouseCatPlacement:
 class HouseState:
     ver: int
     placements: list[HouseCatPlacement]
+    trailing: bytes = b""
 
     @classmethod
     def parse(cls, data: bytes) -> "HouseState":
@@ -47,7 +49,8 @@ class HouseState:
             HouseCatPlacement(cat_key=r.u64(), room=r.str(), x=r.f64(), y=r.f64(), z=r.f64())
             for _ in range(count)
         ]
-        return cls(ver=ver, placements=placements)
+        trailing = r.read_bytes(r.remaining()) if r.remaining() > 0 else b""
+        return cls(ver=ver, placements=placements, trailing=trailing)
 
     def serialize(self) -> bytes:
         w = BinWriter()
@@ -59,6 +62,8 @@ class HouseState:
             w.f64(p.x)
             w.f64(p.y)
             w.f64(p.z)
+        if self.trailing:
+            w.write_bytes(self.trailing)
         return w.to_bytes()
 
 
@@ -67,7 +72,8 @@ class HouseUnlocks:
     ver: int
     house_name: str
     rooms: list[str]
-    extra: int
+    available_upgrades: list[str] = field(default_factory=list)
+    trailing: bytes = b""
 
     @classmethod
     def parse(cls, data: bytes) -> "HouseUnlocks":
@@ -76,8 +82,18 @@ class HouseUnlocks:
         house_name = r.str()
         n = r.u64()
         rooms = [r.str() for _ in range(n)]
-        extra = r.u64()
-        return cls(ver=ver, house_name=house_name, rooms=rooms, extra=extra)
+        available_upgrades: list[str] = []
+        if r.remaining() >= 8:
+            m = r.u64()
+            available_upgrades = [r.str() for _ in range(m)]
+        trailing = r.read_bytes(r.remaining()) if r.remaining() > 0 else b""
+        return cls(
+            ver=ver,
+            house_name=house_name,
+            rooms=rooms,
+            available_upgrades=available_upgrades,
+            trailing=trailing,
+        )
 
     def serialize(self) -> bytes:
         w = BinWriter()
@@ -86,7 +102,11 @@ class HouseUnlocks:
         w.u64(len(self.rooms))
         for rm in self.rooms:
             w.str(rm)
-        w.u64(self.extra)
+        w.u64(len(self.available_upgrades))
+        for up in self.available_upgrades:
+            w.str(up)
+        if self.trailing:
+            w.write_bytes(self.trailing)
         return w.to_bytes()
 
 
@@ -145,21 +165,33 @@ class FurnitureRecord:
     z: int
     a: int
     b: int
+    trailing: bytes = b""
 
     @classmethod
     def parse(cls, key: int, data: bytes) -> "FurnitureRecord":
         r = BinReader(data)
+        ver = r.u32()
+        fid = r.str()
+        sub = r.str()
+        room = r.str()
+        x = r.i32()
+        y = r.i32()
+        z = r.i32()
+        a = r.i32()
+        b = r.i32()
+        trailing = r.read_bytes(r.remaining()) if r.remaining() > 0 else b""
         return cls(
             key=key,
-            ver=r.u32(),
-            id=r.str(),
-            sub=r.str(),
-            room=r.str(),
-            x=r.i32(),
-            y=r.i32(),
-            z=r.i32(),
-            a=r.i32(),
-            b=r.i32(),
+            ver=ver,
+            id=fid,
+            sub=sub,
+            room=room,
+            x=x,
+            y=y,
+            z=z,
+            a=a,
+            b=b,
+            trailing=trailing,
         )
 
     def serialize(self) -> bytes:
@@ -173,10 +205,12 @@ class FurnitureRecord:
         w.i32(self.z)
         w.i32(self.a)
         w.i32(self.b)
+        if self.trailing:
+            w.write_bytes(self.trailing)
         return w.to_bytes()
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        d: dict[str, Any] = {
             "key": self.key,
             "ver": self.ver,
             "id": self.id,
@@ -188,9 +222,13 @@ class FurnitureRecord:
             "a": self.a,
             "b": self.b,
         }
+        if self.trailing:
+            d["trailing_b64"] = base64.b64encode(self.trailing).decode("ascii")
+        return d
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> "FurnitureRecord":
+        trailing = base64.b64decode(d["trailing_b64"]) if d.get("trailing_b64") else b""
         return cls(
             key=int(d["key"]),
             ver=int(d.get("ver", 1)),
@@ -202,6 +240,7 @@ class FurnitureRecord:
             z=int(d.get("z", 0)),
             a=int(d.get("a", 1)),
             b=int(d.get("b", 1)),
+            trailing=trailing,
         )
 
 

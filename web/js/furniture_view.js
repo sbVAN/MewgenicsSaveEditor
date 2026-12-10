@@ -236,6 +236,9 @@ export function renderFurnitureView(container, { toast }) {
         if (e.target.checked) list.add(rid);
         else list.delete(rid);
         s.house_unlocks.rooms = [...list];
+        if (Array.isArray(s.house_unlocks.available_upgrades)) {
+          s.house_unlocks.available_upgrades = s.house_unlocks.available_upgrades.filter((u) => !list.has(u));
+        }
       });
     });
   });
@@ -243,6 +246,10 @@ export function renderFurnitureView(container, { toast }) {
   container.querySelector("#btnUnlockAllRooms").addEventListener("click", () => {
     updateState((s) => {
       s.house_unlocks.rooms = (store.catalog?.house_upgrades || []).map((u) => u.id);
+      if (Array.isArray(s.house_unlocks.available_upgrades)) {
+        const unlockedSet = new Set(s.house_unlocks.rooms);
+        s.house_unlocks.available_upgrades = s.house_unlocks.available_upgrades.filter((u) => !unlockedSet.has(u));
+      }
     });
     toast("已解锁全部房屋扩建房间！", "ok");
   });

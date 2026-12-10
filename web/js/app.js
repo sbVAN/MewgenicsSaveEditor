@@ -254,7 +254,7 @@ async function pollSaveStatus({ allowAutoReload = true } = {}) {
     const status = res.status;
     store.liveStatus = status;
 
-    if (status.exists && store.loadedMtimeNs && status.mtime_ns !== store.loadedMtimeNs) {
+    if (status.exists && store.loadedMtimeNs && String(status.mtime_ns) !== String(store.loadedMtimeNs)) {
       if (!store.dirty && allowAutoReload) {
         const openRes = await api.openSavePath(targetPath);
         dismissedExternalMtimeNs = null;
@@ -473,6 +473,7 @@ els.btnConfirmWrite.addEventListener("click", async () => {
   } catch (err) {
     if (err.code === "SAVE_MODIFIED_EXTERNALLY") {
       await pollSaveStatus({ allowAutoReload: false });
+      store.externalChanged = true;
       renderSaveDiffModal();
       toast("检测到游戏刚刚更新了存档，已拦截直接覆盖，请热重载或勾选强制覆盖", "err");
       return;

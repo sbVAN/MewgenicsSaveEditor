@@ -320,23 +320,31 @@ class TestSaveMutationsAndPresets(unittest.TestCase):
     def test_live_status_conflict_guard_and_sqlite_backup_fallback(self) -> None:
         st = get_save_live_status(self.test_sav)
         self.assertTrue(st["exists"])
-        self.assertGreater(st["mtime_ns"], 0)
+        self.assertIsInstance(st["mtime_ns"], str)
+        self.assertGreater(int(st["mtime_ns"]), 0)
         self.assertFalse(st["has_wal"])
         self.assertFalse(st["has_journal"])
         self.assertIsInstance(st["game_running"], bool)
         self.assertFalse(st["file_locked"])
 
         state = load_save(self.test_sav)
+        self.assertIsInstance(state["file_mtime_ns"], str)
         self.assertEqual(state["file_mtime_ns"], st["mtime_ns"])
 
         # Conflict guard blocks stale writes unless force_overwrite=True
-        stale_ns = int(state["file_mtime_ns"]) - 1_000_000_000
+        stale_ns = str(int(state["file_mtime_ns"]) - 1_000_000_000)
         with self.assertRaises(SaveConflictError):
             apply_and_save(self.test_sav, state, expected_mtime_ns=stale_ns, force_overwrite=False)
 
         res = apply_and_save(self.test_sav, state, expected_mtime_ns=stale_ns, force_overwrite=True)
         self.assertEqual(res["write_mode"], "atomic_replace")
-        self.assertGreater(res["file_mtime_ns"], 0)
+        self.assertIsInstance(res["file_mtime_ns"], str)
+        self.assertGreater(int(res["file_mtime_ns"]), 0)
+
+        # Ensure exact 64-bit nanosecond mtime precision (19 digits, > 2^53) survives str vs JS float truncation
+        big_ns = "1797000000123456789"
+        self.assertNotEqual(str(int(float(big_ns))), big_ns)
+        self.assertEqual(str(big_ns), big_ns)
 
         # Verify SQLite online backup fallback path directly
         src_sav = self.tmpdir / "src_mod.sav"
@@ -348,6 +356,35 @@ class TestSaveMutationsAndPresets(unittest.TestCase):
         _write_via_sqlite_online_backup(src_sav, self.test_sav)
         reloaded = load_save(self.test_sav)
         self.assertEqual(reloaded["properties"]["house_gold"]["value"], 4321)
+
+    def test_house_unlocks_available_upgrades_lossless_round_trip(self) -> None:
+        raw_hu = HouseUnlocks(
+            ver=1,
+            house_name="House2",
+            rooms=["Default", "SmallHouse_Attic"],
+            available_upgrades=["LargeHouse", "LargeHouse_Floor2Large"],
+        ).serialize()
+        self.assertEqual(HouseUnlocks.parse(raw_hu).serialize(), raw_hu)
+
+        con = sqlite3.connect(f"file:{self.test_sav}?mode=ro", uri=True)
+        try:
+            orig_blob = con.execute("SELECT data FROM files WHERE key='house_unlocks'").fetchone()[0]
+        finally:
+            con.close()
+
+        state = load_save(self.test_sav)
+        self.assertEqual(state["house_unlocks"]["available_upgrades"], ["LargeHouse", "LargeHouse_Floor2Large"])
+        apply_and_save(self.test_sav, state, create_bak=False)
+
+        con2 = sqlite3.connect(f"file:{self.test_sav}?mode=ro", uri=True)
+        try:
+            saved_blob = con2.execute("SELECT data FROM files WHERE key='house_unlocks'").fetchone()[0]
+        finally:
+            con2.close()
+        self.assertEqual(saved_blob, orig_blob)
+
+        unlocked, _ = apply_quick_preset(state, "unlock_all_tactical", catalog=self.catalog)
+        self.assertEqual(unlocked["house_unlocks"]["available_upgrades"], [])
 
 
 if __name__ == "__main__":

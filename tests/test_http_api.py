@@ -141,10 +141,12 @@ class TestHttpApiHandlers(unittest.TestCase):
         self.assertEqual(code, 200)
         status_obj = json.loads(st_b.decode("utf-8"))["status"]
         self.assertTrue(status_obj["exists"])
-        self.assertGreater(status_obj["mtime_ns"], 0)
+        self.assertIsInstance(status_obj["mtime_ns"], str)
+        self.assertGreater(int(status_obj["mtime_ns"]), 0)
+        self.assertEqual(status_obj["mtime_ns"], state["file_mtime_ns"])
 
         # Conflict 409 check on stale expected_mtime_ns
-        stale_ns = status_obj["mtime_ns"] - 1_000_000_000
+        stale_ns = str(int(status_obj["mtime_ns"]) - 1_000_000_000)
         code, _, cf_b = _dispatch(
             "POST",
             "/api/save/write",
@@ -154,6 +156,7 @@ class TestHttpApiHandlers(unittest.TestCase):
         cf = json.loads(cf_b.decode("utf-8"))
         self.assertFalse(cf["ok"])
         self.assertEqual(cf["code"], "SAVE_MODIFIED_EXTERNALLY")
+        self.assertIsInstance(cf["current_mtime_ns"], str)
 
         # Write save with matching expected_mtime_ns
         code, _, wr_b = _dispatch(

@@ -243,7 +243,7 @@ class MewEditorHandler(BaseHTTPRequestHandler):
                         save_path,
                         state,
                         create_bak=bool(body.get("create_backup", True)),
-                        expected_mtime_ns=int(exp_ns) if exp_ns is not None else None,
+                        expected_mtime_ns=str(exp_ns) if exp_ns not in (None, "") else None,
                         force_overwrite=force_ov,
                     )
                 except SaveConflictError as exc:
@@ -253,7 +253,7 @@ class MewEditorHandler(BaseHTTPRequestHandler):
                             "ok": False,
                             "code": "SAVE_MODIFIED_EXTERNALLY",
                             "error": str(exc),
-                            "current_mtime_ns": exc.current_mtime_ns,
+                            "current_mtime_ns": str(exc.current_mtime_ns),
                         },
                     )
                     return
