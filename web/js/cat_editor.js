@@ -62,10 +62,15 @@ function catStatSum(c) {
   return (c.total_stats || []).reduce((a, b) => a + b, 0);
 }
 
+function isDeployedCat(c) {
+  return Boolean(c && c.on_adventure && !c.dead);
+}
+
 function getFilteredCats() {
   const cats = store.state?.cats || [];
   const q = store.catSearch.trim().toLowerCase();
   const list = cats.filter((c) => {
+    if (store.catFilter === "on_adventure" && !isDeployedCat(c)) return false;
     if (store.catFilter === "in_house" && (!c.in_house || c.dead || c.retired)) return false;
     if (store.catFilter === "retired" && !c.retired) return false;
     if (store.catFilter === "gone" && !c.dead && !c.donated) return false;
@@ -80,6 +85,8 @@ function getFilteredCats() {
 
   const sortMode = store.catSort || "newest";
   list.sort((a, b) => {
+    const depDiff = Number(isDeployedCat(b)) - Number(isDeployedCat(a));
+    if (depDiff !== 0) return depDiff;
     if (sortMode === "oldest") return a.key - b.key;
     if (sortMode === "stats_desc") return catStatSum(b) - catStatSum(a) || b.key - a.key;
     if (sortMode === "level_desc") return (b.level || 0) - (a.level || 0) || b.key - a.key;
@@ -92,7 +99,10 @@ function getSelectedCat(filtered = null) {
   const cats = store.state?.cats || [];
   let cat = cats.find((c) => c.key === store.selectedCatKey);
   if (!cat && cats.length) {
-    const ordered = filtered && filtered.length ? filtered : [...cats].sort((a, b) => b.key - a.key);
+    const ordered =
+      filtered && filtered.length
+        ? filtered
+        : [...cats].sort((a, b) => Number(isDeployedCat(b)) - Number(isDeployedCat(a)) || b.key - a.key);
     cat = ordered[0];
     store.selectedCatKey = cat.key;
   }
@@ -119,6 +129,7 @@ export function renderCatEditor(container, { toast, openCreateModal }) {
 
   const filtered = getFilteredCats();
   const cat = getSelectedCat(filtered);
+  const advCount = st.cats.filter((c) => isDeployedCat(c)).length;
 
   container.innerHTML = `
     <div class="cat-layout">
@@ -140,6 +151,7 @@ export function renderCatEditor(container, { toast, openCreateModal }) {
         <div class="chip-bar">
           ${[
             ["all", "全部"],
+            ["on_adventure", advCount ? `⚔️ 出战中 (${advCount})` : "出战中"],
             ["in_house", "在家可战"],
             ["retired", "已退休"],
             ["gone", "已故/捐献"],
@@ -202,12 +214,14 @@ export function renderCatEditor(container, { toast, openCreateModal }) {
     for (const c of filtered) {
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = `cat-row ${cat && c.key === cat.key ? "active" : ""}`;
+      const deployed = isDeployedCat(c);
+      btn.className = `cat-row${deployed ? " cat-row-adventure" : ""}${cat && c.key === cat.key ? " active" : ""}`;
       const clsInfo = store.idx.classes.get(c.cat_class);
       const clsZh = clsInfo ? clsInfo.name_zh : c.cat_class;
 
       let statusTag = `<span class="badge badge-emerald">在家</span>`;
       if (c.dead) statusTag = `<span class="badge badge-crimson">阵亡</span>`;
+      else if (c.on_adventure) statusTag = `<span class="badge badge-blue">⚔️ 出战中</span>`;
       else if (c.donated) statusTag = `<span class="badge badge-neutral">已捐献</span>`;
       else if (c.retired) statusTag = `<span class="badge badge-amber">已退休</span>`;
       else if (!c.in_house) statusTag = `<span class="badge badge-neutral">离线</span>`;

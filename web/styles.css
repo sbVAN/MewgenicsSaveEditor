@@ -543,6 +543,14 @@ code {
   background: #fff7ea;
   box-shadow: var(--shadow-sm);
 }
+.cat-row.cat-row-adventure {
+  border-left: 4px solid var(--blue);
+  background: #f5f8ff;
+}
+.cat-row.cat-row-adventure.active {
+  background: #eaf1ff;
+  border-color: var(--blue);
+}
 
 .cat-row-top {
   display: flex;

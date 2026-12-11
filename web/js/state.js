@@ -169,8 +169,9 @@ export function loadNewState(newState) {
     !newState.cats.some((c) => c.key === store.selectedCatKey)
   ) {
     const newestFirst = [...newState.cats].sort((a, b) => b.key - a.key);
+    const firstAdv = newestFirst.find((c) => c.on_adventure && !c.dead);
     const firstInHouse = newestFirst.find((c) => c.in_house && !c.dead && !c.retired);
-    store.selectedCatKey = firstInHouse ? firstInHouse.key : newestFirst[0]?.key ?? null;
+    store.selectedCatKey = (firstAdv || firstInHouse || newestFirst[0])?.key ?? null;
   }
   recomputeSummary();
   notify();
