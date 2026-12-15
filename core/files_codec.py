@@ -158,13 +158,13 @@ class FurnitureRecord:
     key: int
     ver: int
     id: str
-    sub: str
-    room: str
-    x: int
-    y: int
-    z: int
-    a: int
-    b: int
+    sub: int = 0
+    room: str = "Floor1_Large"
+    x: int = 0
+    y: int = -10
+    z: int = 0
+    a: int = 1
+    b: int = 1
     trailing: bytes = b""
 
     @classmethod
@@ -172,7 +172,7 @@ class FurnitureRecord:
         r = BinReader(data)
         ver = r.u32()
         fid = r.str()
-        sub = r.str()
+        sub = r.u64()
         room = r.str()
         x = r.i32()
         y = r.i32()
@@ -198,7 +198,7 @@ class FurnitureRecord:
         w = BinWriter()
         w.u32(self.ver)
         w.str(self.id)
-        w.str(self.sub)
+        w.u64(int(self.sub))
         w.str(self.room)
         w.i32(self.x)
         w.i32(self.y)
@@ -229,11 +229,13 @@ class FurnitureRecord:
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> "FurnitureRecord":
         trailing = base64.b64decode(d["trailing_b64"]) if d.get("trailing_b64") else b""
+        raw_sub = d.get("sub", 0)
+        sub_val = int(raw_sub) if str(raw_sub).strip() not in ("", "None") else 0
         return cls(
             key=int(d["key"]),
             ver=int(d.get("ver", 1)),
             id=str(d["id"]),
-            sub=str(d.get("sub", "")),
+            sub=sub_val,
             room=str(d.get("room", "Floor1_Large")),
             x=int(d.get("x", 0)),
             y=int(d.get("y", -10)),

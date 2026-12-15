@@ -386,6 +386,20 @@ class TestSaveMutationsAndPresets(unittest.TestCase):
         unlocked, _ = apply_quick_preset(state, "unlock_all_tactical", catalog=self.catalog)
         self.assertEqual(unlocked["house_unlocks"]["available_upgrades"], [])
 
+    def test_furniture_record_nonzero_sub_round_trip(self) -> None:
+        raw_bricks = bytes.fromhex(
+            "01000000130000000000000077616c6c6d6f756e7465645f627269636b7332"
+            "02000000000000000500000000000000417474696321000000f6ffffff2c000000ffffffff01000000"
+        )
+        frec = FurnitureRecord.parse(76, raw_bricks)
+        self.assertEqual(frec.id, "wallmounted_bricks2")
+        self.assertEqual(frec.sub, 2)
+        self.assertEqual(frec.room, "Attic")
+        self.assertEqual((frec.x, frec.y, frec.z, frec.a, frec.b), (33, -10, 44, -1, 1))
+        self.assertEqual(frec.serialize(), raw_bricks)
+        frec_roundtrip = FurnitureRecord.from_dict(frec.to_dict())
+        self.assertEqual(frec_roundtrip.serialize(), raw_bricks)
+
 
 if __name__ == "__main__":
     unittest.main()

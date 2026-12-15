@@ -139,8 +139,8 @@ def create_synthetic_save(path: Path) -> Path:
     ]
 
     furn_rows = [
-        (1, FurnitureRecord(key=1, ver=1, id="poop_1", sub="", room="Floor1_Large", x=2, y=0, z=2, a=1, b=1).serialize()),
-        (2, FurnitureRecord(key=2, ver=1, id="CardboardBox", sub="", room="Floor1_Large", x=5, y=0, z=5, a=1, b=1).serialize()),
+        (1, FurnitureRecord(key=1, ver=1, id="poop_1", sub=0, room="Floor1_Large", x=2, y=0, z=2, a=1, b=1).serialize()),
+        (2, FurnitureRecord(key=2, ver=1, id="wallmounted_bricks2", sub=2, room="Attic", x=33, y=-10, z=44, a=-1, b=1).serialize()),
     ]
 
     props_rows = [
